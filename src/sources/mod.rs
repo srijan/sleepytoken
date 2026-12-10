@@ -7,6 +7,7 @@ use crate::config::Config;
 use crate::ideas;
 
 pub mod notes;
+pub mod org;
 pub mod repos;
 pub mod sessions;
 pub mod trackers;
@@ -60,6 +61,18 @@ pub fn collect(cfg: &Config, agents: &[Agent]) -> (Vec<Item>, Vec<SourceReport>)
         let (found, files) = notes::markdown(cfg, &repo_list);
         if files > 0 {
             add("markdown notes", found, format!("{files} files"));
+        }
+    }
+    if cfg.source_on("org") {
+        let (found, files) = org::org(cfg);
+        if files > 0 {
+            add("org notes", found, format!("{files} files"));
+        }
+    }
+    if cfg.source_on("blackboard") {
+        let (found, n) = org::blackboard(cfg, &repo_list);
+        if n > 0 {
+            add("blackboard", found, format!("{n} task lists"));
         }
     }
     if cfg.source_on("bear")
@@ -169,7 +182,14 @@ pub fn lines_with_ideas(
             Some(rest) if rest.len() >= 8 => 3.0,
             Some(_) => 0.0,
             None if ideas::starts_like_idea(line) => 2.5,
-            None if list_item && ideas::idea_heading(&heading) && line.len() >= 12 => 2.5,
+            None if list_item
+                && ideas::idea_heading(&heading)
+                && line.len() >= 12
+                && !line.trim_end_matches(['*', '_']).ends_with(':')
+                && line.split_whitespace().count() >= 4 =>
+            {
+                2.5
+            }
             None => 0.0,
         };
         if weight < 1.0 {
@@ -238,6 +258,14 @@ mod tests {
                 ["Idea: Add export settings", "Idea: Add a print layout"]
             );
         }
+    }
+
+    #[test]
+    fn labels_and_names_under_idea_headings_are_skipped() {
+        let body = "## Next Steps\n- Testing approach:\n- **Program requirements:**\n- Jane Doe\n- Share the domain model draft with the team\n";
+        let items = lines_with_ideas(body, "markdown", "n.md", Local::now(), None);
+        assert_eq!(items.len(), 1);
+        assert!(items[0].text.contains("domain model"));
     }
 
     #[test]

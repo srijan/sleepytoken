@@ -132,7 +132,9 @@ its notes, and the agent comes back when its window resets, if that is before yo
 | Source | What it reads |
 | --- | --- |
 | Agent sessions | what you asked Claude Code, Codex, Gemini CLI, Copilot, Cursor, OpenCode, Qwen and Goose in the last 21 days, and how each session ended |
-| Markdown notes | unchecked `- [ ]` boxes, `Idea:` / `TODO:` / `Next:` lines and lists under headings like *Ideas* or *Next steps*, in Obsidian, Logseq, `~/notes`, Claude's memory files, and `TODO.md` / `IDEAS.md` / `ROADMAP.md` in your repositories |
+| Markdown notes | unchecked `- [ ]` boxes, `Idea:` / `TODO:` / `Next:` lines and lists under headings like *Ideas* or *Next steps*, plus recently edited notes as whole snippets, in Obsidian, Logseq, `~/notes`, Claude's memory files, and `TODO.md` / `IDEAS.md` / `ROADMAP.md` in your repositories |
+| Org notes | every `.org` file in your org folders: open TODO entries using each file's own `#+TODO:` keywords (so a `nirvana.org` with INBOX, NEXT, WAIT, LATER and SOMEDAY works as is), unchecked boxes and `Idea:` lines, and plain headings and REF entries edited recently, as whole-note snippets. Done entries, their children, `:ARCHIVE:` subtrees and `*archive*.org` files are skipped |
+| Blackboard | open `TODO` entries in `.blackboard/todo.org` of your repositories and note folders; each one carries its repository, so the agent works there |
 | Bear and Apple Notes | the same lines, from notes changed in the last four months |
 | Your repositories | `TODO:` and `FIXME:` comments in repositories you committed to recently, and aider's chat history |
 | GitHub | open issues assigned to you or opened by you (`gh`) |
@@ -192,6 +194,8 @@ picker = "claude"     # which agent picks the work
 [sources]
 skip = ["apple-notes"]          # or only = ["markdown", "claude"]
 markdown = ["~/vault"]          # note folders (replaces the defaults)
+org = ["~/org"]                 # org folders or files (default: the markdown folders, else ~/org)
+exclude = ["/templates/"]       # path substrings to leave out of notes (default: /templates/)
 repos = ["~/code"]              # where your repositories are
 
 [agents.gemini]
