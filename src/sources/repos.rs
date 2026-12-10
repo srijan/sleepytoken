@@ -144,6 +144,7 @@ pub fn todos(repos: &[PathBuf], days: u32) -> Vec<Item> {
                 repo: Some(repo.clone()),
                 weight: 0.8,
                 ended_with: None,
+                key: None,
             });
         }
     }
@@ -175,6 +176,7 @@ pub fn aider(repos: &[PathBuf], days: u32) -> (Vec<Item>, usize) {
                     repo: Some(repo.clone()),
                     weight,
                     ended_with: None,
+                    key: None,
                 });
             }
         }

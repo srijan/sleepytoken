@@ -467,17 +467,19 @@ pub fn parse(
     let preamble_end = starts.first().copied().unwrap_or(lines.len());
     starts.push(lines.len());
 
-    let push = |out: &mut Vec<Item>, line_no: usize, text: String, when, weight: f64| {
-        out.push(Item {
-            source: source.to_string(),
-            location: format!("{location}:{}", line_no + 1),
-            text,
-            when,
-            repo: None,
-            weight,
-            ended_with: None,
-        });
-    };
+    let push =
+        |out: &mut Vec<Item>, line_no: usize, text: String, key: String, when, weight: f64| {
+            out.push(Item {
+                source: source.to_string(),
+                location: format!("{location}:{}", line_no + 1),
+                text,
+                when,
+                repo: None,
+                weight,
+                ended_with: None,
+                key: Some(key),
+            });
+        };
 
     let note_ok = |when: DateTime<Local>| util::age_days(when) <= f64::from(note_days);
 
@@ -495,11 +497,14 @@ pub fn parse(
         let when = latest_date(pre).unwrap_or(file_when);
         if chars >= 60 && note_ok(when) {
             let head = title.unwrap_or_default();
-            let snip = snippet(&[head], &text, 500);
+            let snip = snippet(std::slice::from_ref(&head), &text, 500);
             let weight = 0.75 + 0.5 * ideas::marker_weight(&snip);
-            push(&mut out, 0, snip, when, weight);
+            let key = if head.is_empty() { snip.clone() } else { head };
+            push(&mut out, 0, snip, key, when, weight);
         }
-        checkbox_lines(pre, 0, &[], when, |n, t, w, wt| push(&mut out, n, t, w, wt));
+        checkbox_lines(pre, 0, &[], when, |n, t, k, w, wt| {
+            push(&mut out, n, t, k, w, wt)
+        });
     }
 
     // Ancestors: (level, title, done, archived or commented out).
@@ -540,7 +545,8 @@ pub fn parse(
                         .any(|w| w.eq_ignore_ascii_case(k));
                     let weight = if waiting { 2.0 } else { 3.0 };
                     let head = format!("{}{k}: {}{tags}", context(&path), h.title);
-                    push(&mut out, start, snippet(&[head], &text, 500), when, weight);
+                    let snip = snippet(&[head], &text, 500);
+                    push(&mut out, start, snip, h.title.clone(), when, weight);
                 }
             }
             _ => {
@@ -549,14 +555,14 @@ pub fn parse(
                     let head = format!("{}{}{tags}", context(&path), h.title);
                     let snip = snippet(&[head], &text, 500);
                     let weight = 0.75 + 0.5 * ideas::marker_weight(&snip);
-                    push(&mut out, start, snip, when, weight);
+                    push(&mut out, start, snip, h.title.clone(), when, weight);
                 }
             }
         }
         let mut full = path.clone();
         full.push(h.title.clone());
-        checkbox_lines(body, start + 1, &full, when, |n, t, w, wt| {
-            push(&mut out, n, t, w, wt)
+        checkbox_lines(body, start + 1, &full, when, |n, t, k, w, wt| {
+            push(&mut out, n, t, k, w, wt)
         });
     }
     out
@@ -569,7 +575,7 @@ fn checkbox_lines(
     offset: usize,
     path: &[String],
     when: DateTime<Local>,
-    mut push: impl FnMut(usize, String, DateTime<Local>, f64),
+    mut push: impl FnMut(usize, String, String, DateTime<Local>, f64),
 ) {
     let hidden = drawer_mask(body);
     for (i, raw) in body.iter().enumerate() {
@@ -598,12 +604,19 @@ fn checkbox_lines(
         let mut own = vec![*raw];
         own.extend(&more);
         let item_when = latest_date(&own).unwrap_or(when);
-        let mut full = format!("{}{}", context(path), text);
+        let mut own_text = text.to_string();
         for m in more {
-            full.push(' ');
-            full.push_str(m);
+            own_text.push(' ');
+            own_text.push_str(m);
         }
-        push(offset + i, util::cut(&plain(&full), 500), item_when, weight);
+        let full = format!("{}{own_text}", context(path));
+        push(
+            offset + i,
+            util::cut(&plain(&full), 500),
+            plain(&own_text),
+            item_when,
+            weight,
+        );
     }
 }
 
@@ -1120,5 +1133,34 @@ Body text that would be a note in a normal org file, long enough.
         );
         assert_eq!(items[0].weight, 3.5);
         assert_eq!(items[0].repo.as_deref(), Some(Path::new("/r")));
+    }
+
+    #[test]
+    fn keys_leave_out_parent_heading_and_body() {
+        let body = format!(
+            "* Reading list
+** Popup manager: summon and dismiss popups
+Want to try. Bookmarked from the weekly reading list, assess later. [{d}]
+** TODO Write the release notes
+Body text that explains the task.
+- [ ] Draft the upgrade section for users
+",
+            d = ago(1)
+        );
+        let items = parse(&body, "org", "f.org", Local::now(), 21);
+        let keys: Vec<&str> = items.iter().filter_map(|i| i.key.as_deref()).collect();
+        assert_eq!(
+            keys,
+            [
+                "Popup manager: summon and dismiss popups",
+                "Write the release notes",
+                "Draft the upgrade section for users",
+            ]
+        );
+        assert!(
+            items[2]
+                .text
+                .starts_with("(under \"Write the release notes\")")
+        );
     }
 }

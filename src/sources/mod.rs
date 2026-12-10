@@ -21,6 +21,10 @@ pub struct Item {
     pub repo: Option<PathBuf>,
     pub weight: f64,
     pub ended_with: Option<String>,
+    /// What the ranker compares to find the same idea elsewhere: the item's own
+    /// words, without the heading it sits under or boilerplate body text.
+    /// `None` compares the whole text.
+    pub key: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -207,11 +211,7 @@ pub fn lines_with_ideas(
         if weight < 1.0 {
             continue;
         }
-        let mut text = String::new();
-        if !heading.is_empty() {
-            text.push_str(&format!("(under \"{heading}\") "));
-        }
-        text.push_str(unchecked.unwrap_or(line));
+        let mut own = unchecked.unwrap_or(line).to_string();
         for next in lines.iter().skip(i + 1).take(2) {
             let next = next.trim();
             if next.is_empty()
@@ -223,9 +223,14 @@ pub fn lines_with_ideas(
             {
                 break;
             }
-            text.push(' ');
-            text.push_str(next);
+            own.push(' ');
+            own.push_str(next);
         }
+        let text = if heading.is_empty() {
+            own.clone()
+        } else {
+            format!("(under \"{heading}\") {own}")
+        };
         out.push(Item {
             source: source.to_string(),
             location: format!("{location}:{}", i + 1),
@@ -234,6 +239,7 @@ pub fn lines_with_ideas(
             repo: repo.clone(),
             weight,
             ended_with: None,
+            key: Some(own),
         });
     }
     out

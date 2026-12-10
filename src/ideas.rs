@@ -100,21 +100,64 @@ pub fn redact(text: &str) -> String {
     out
 }
 
+/// The words of a text, for comparing ideas. Links are left out (a shared playlist
+/// or site is not a shared idea), unless the text is nothing but links.
 fn words(text: &str) -> HashSet<String> {
-    text.split(|c: char| !c.is_alphanumeric())
-        .filter(|w| w.len() > 2)
-        .map(str::to_lowercase)
-        .collect()
+    static URL: OnceLock<Option<Regex>> = OnceLock::new();
+    let split = |t: &str| -> HashSet<String> {
+        t.split(|c: char| !c.is_alphanumeric())
+            .filter(|w| w.len() > 2)
+            .map(str::to_lowercase)
+            .collect()
+    };
+    let bare = URL
+        .get_or_init(|| Regex::new(r"(?i)\b(?:https?|ftp|file)://\S+").ok())
+        .as_ref()
+        .map(|re| re.replace_all(text, " "));
+    match bare {
+        Some(b) if b.len() != text.len() => {
+            let set = split(&b);
+            if set.is_empty() { split(text) } else { set }
+        }
+        _ => split(text),
+    }
 }
 
 fn similar(a: &HashSet<String>, b: &HashSet<String>) -> bool {
+    overlap(a, b, 0.55, 0.8)
+}
+
+/// Shared words over all words reach `whole`, or over the smaller set reach `part`
+/// (when that set has six words or more).
+fn overlap(a: &HashSet<String>, b: &HashSet<String>, whole: f64, part: f64) -> bool {
     if a.is_empty() || b.is_empty() {
         return false;
     }
     let inter = a.intersection(b).count() as f64;
     let small = a.len().min(b.len()) as f64;
     let union = a.union(b).count() as f64;
-    inter / union >= 0.55 || (small >= 6.0 && inter / small >= 0.8)
+    inter / union >= whole || (small >= 6.0 && inter / small >= part)
+}
+
+/// Whether two items name the same idea. Keys are short (a title or one line), so
+/// one different word is most of what tells two of them apart: they must share
+/// 80% of their words, or the shorter one must sit whole inside the longer.
+/// A key under three words (a one-word note title) says too little alone, so the
+/// texts must match as well.
+/// Items without a key (a session prompt, an issue) compare their whole texts.
+fn same_idea(a: &Words, b: &Words) -> bool {
+    if !(a.keyed && b.keyed) {
+        return similar(&a.key, &b.key);
+    }
+    overlap(&a.key, &b.key, 0.8, 1.0)
+        && (a.key.len().min(b.key.len()) >= 3 || similar(&a.text, &b.text))
+}
+
+/// The words an item is compared by: its key (or its text, when it has none).
+struct Words {
+    key: HashSet<String>,
+    text: HashSet<String>,
+    keyed: bool,
 }
 
 fn recency(when: DateTime<Local>) -> f64 {
@@ -139,18 +182,32 @@ pub fn rank(items: Vec<Item>, limit: usize, done: &[String]) -> Vec<Candidate> {
             similar(set, dset) || (raw.len() >= 12 && lower.contains(raw.as_str()))
         })
     };
-    let mut groups: Vec<(HashSet<String>, Candidate)> = Vec::new();
+    // Each group keeps the key and text words of its first item.
+    let mut groups: Vec<(Words, Candidate)> = Vec::new();
     for item in items {
         let text = redact(&item.text);
         if text.trim().len() < 12 {
             continue;
         }
         let set = words(&text);
-        if already_done(&text, &set) {
+        let key = item.key.as_deref().map(|k| words(&redact(k)));
+        let me = match key {
+            Some(key) if !key.is_empty() => Words {
+                key,
+                text: set,
+                keyed: true,
+            },
+            _ => Words {
+                key: set.clone(),
+                text: set,
+                keyed: false,
+            },
+        };
+        if already_done(&text, &me.key) {
             continue;
         }
         let base = base_score(&item);
-        if let Some((_, c)) = groups.iter_mut().find(|(w, _)| similar(w, &set)) {
+        if let Some((_, c)) = groups.iter_mut().find(|(w, _)| same_idea(w, &me)) {
             c.mentions += 1;
             c.score += base * 0.6 + 0.75;
             if !c.sources.contains(&item.source) {
@@ -168,7 +225,7 @@ pub fn rank(items: Vec<Item>, limit: usize, done: &[String]) -> Vec<Candidate> {
             continue;
         }
         groups.push((
-            set,
+            me,
             Candidate {
                 id: 0,
                 text,
@@ -207,6 +264,7 @@ mod tests {
             repo: None,
             weight,
             ended_with: None,
+            key: None,
         }
     }
 
@@ -289,6 +347,86 @@ mod tests {
         assert_eq!(ranked[0].sources, ["claude session", "markdown"]);
         assert!(ranked[2].text.contains("pottery"));
         assert_eq!(ranked[0].id, 1);
+    }
+
+    fn keyed(text: &str, key: &str) -> Item {
+        Item {
+            key: Some(key.into()),
+            ..item(text, "org", 2.0, 1)
+        }
+    }
+
+    #[test]
+    fn shared_heading_and_boilerplate_do_not_merge_ideas() {
+        let body = "Want to try. Bookmarked from the weekly reading list, assess later.";
+        let items = vec![
+            keyed(
+                &format!("(under \"Editor plugins\") buffer grouping config {body}"),
+                "buffer grouping config",
+            ),
+            keyed(
+                &format!("(under \"Editor plugins\") popup window manager plugin {body}"),
+                "popup window manager plugin",
+            ),
+            // The same task in two files is still one idea.
+            keyed(
+                "(under \"Inbox\") TODO: Write the release notes for the plugin API",
+                "Write the release notes for the plugin API",
+            ),
+            keyed(
+                "(under \"Projects\") NEXT: Write the release notes for the plugin API",
+                "Write the release notes for the plugin API",
+            ),
+            // A one-word title needs a matching body too.
+            keyed("Meeting notes about the storage migration plan", "Notes"),
+            keyed(
+                "Notes Grocery list and weekend errands for the house",
+                "Notes",
+            ),
+        ];
+        let ranked = rank(items, 10, &[]);
+        assert_eq!(ranked.len(), 5, "{ranked:#?}");
+        let notes = ranked
+            .iter()
+            .find(|c| c.text.contains("release notes"))
+            .unwrap();
+        assert_eq!(notes.mentions, 2);
+    }
+
+    #[test]
+    fn templated_titles_stay_apart() {
+        let items = vec![
+            keyed(
+                "TODO: weekly-review: pull bookmarks into prep",
+                "weekly-review: pull bookmarks into prep",
+            ),
+            keyed(
+                "TODO: weekly-review: pull podcasts into prep",
+                "weekly-review: pull podcasts into prep",
+            ),
+            keyed(
+                "TODO: If the worker is idle, don't start any jobs for it",
+                "If the worker is idle, don't start any jobs for it",
+            ),
+            keyed(
+                "TODO: If the worker is idle, don't create any jobs for it",
+                "If the worker is idle, don't create any jobs for it",
+            ),
+        ];
+        assert_eq!(rank(items, 10, &[]).len(), 4);
+    }
+
+    #[test]
+    fn a_shared_link_does_not_make_ideas_the_same() {
+        let url = "https://video.example.com/watch?v=abc123&list=talks2024&index=11";
+        let items = vec![
+            item(&format!("Acceptable upgrades: {url}"), "org", 3.0, 1),
+            item(&format!("Production issues: {url}"), "org", 3.0, 1),
+            item(url, "org", 3.0, 1),
+            item(url, "markdown", 3.0, 1),
+        ];
+        let ranked = rank(items, 10, &[]);
+        assert_eq!(ranked.len(), 3, "{ranked:#?}");
     }
 
     #[test]

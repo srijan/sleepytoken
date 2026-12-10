@@ -196,7 +196,8 @@ pub fn markdown_note(
     if text.len() < 60 {
         return None;
     }
-    let snippet = util::cut(&format!("{} {text}", title.as_deref().unwrap_or(name)), 500);
+    let head = title.as_deref().unwrap_or(name).to_string();
+    let snippet = util::cut(&format!("{head} {text}"), 500);
     Some(Item {
         source: "markdown".into(),
         location: format!("{location}:1"),
@@ -205,6 +206,7 @@ pub fn markdown_note(
         when,
         repo: None,
         ended_with: None,
+        key: Some(head),
     })
 }
 
@@ -384,6 +386,7 @@ fn parse_apple_reminders(raw: &str, now: DateTime<Local>) -> Option<(Vec<Item>, 
             repo: None,
             weight: 1.5,
             ended_with: None,
+            key: None,
         });
     }
     Some((items, rows.len()))

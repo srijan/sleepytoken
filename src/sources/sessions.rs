@@ -88,6 +88,7 @@ fn session_items(agent: &str, path: &Path, when: DateTime<Local>, s: Session) ->
                 repo: repo.clone(),
                 weight: weight.max(1.0),
                 ended_with: s.last_assistant.as_deref().map(|t| util::cut(t, 240)),
+                key: None,
             });
             first = false;
         } else if weight >= 2.0 && text.chars().count() >= 40 {
@@ -99,6 +100,7 @@ fn session_items(agent: &str, path: &Path, when: DateTime<Local>, s: Session) ->
                 repo: repo.clone(),
                 weight,
                 ended_with: None,
+                key: None,
             });
         }
     }
