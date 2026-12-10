@@ -679,6 +679,7 @@ pub fn org(cfg: &Config) -> (Vec<Item>, usize) {
             if entry.file_type().is_file()
                 && p.extension().is_some_and(|e| e == "org")
                 && !is_archive(p)
+                && !cfg.excluded(p)
             {
                 files.push(p.to_path_buf());
             }
@@ -706,6 +707,66 @@ pub fn org(cfg: &Config) -> (Vec<Item>, usize) {
         items.truncate(MAX_ITEMS);
     }
     (items, read)
+}
+
+/// Open `TODO` entries in `.blackboard/todo.org` of each repository and note folder.
+/// Other states (INPROGRESS, SOMEDAY) belong to someone already, so they are left out.
+pub fn blackboard(cfg: &Config, repos: &[PathBuf]) -> (Vec<Item>, usize) {
+    let mut roots: Vec<PathBuf> = repos.to_vec();
+    roots.extend(org_dirs(cfg).into_iter().filter(|d| d.is_dir()));
+    roots.extend(cfg.sources.markdown.iter().map(|d| util::expand(d)));
+    roots.sort();
+    roots.dedup();
+    let mut items = Vec::new();
+    let mut n = 0;
+    for root in roots {
+        let path = root.join(".blackboard/todo.org");
+        let Some(body) = util::read_text(&path, MAX_BYTES) else {
+            continue;
+        };
+        n += 1;
+        let when = util::mtime(&path).unwrap_or_else(Local::now);
+        items.extend(blackboard_items(
+            &body,
+            &util::tilde(&path),
+            when,
+            super::git_root(&root),
+        ));
+    }
+    (items, n)
+}
+
+fn blackboard_items(
+    body: &str,
+    location: &str,
+    when: DateTime<Local>,
+    repo: Option<PathBuf>,
+) -> Vec<Item> {
+    let lines: Vec<&str> = body.lines().collect();
+    let mut out = parse(body, "blackboard", location, when, 0);
+    out.retain(|i| {
+        let line_no = i
+            .location
+            .rsplit(':')
+            .next()
+            .and_then(|n| n.parse::<usize>().ok());
+        let on_heading = line_no
+            .and_then(|n| lines.get(n.wrapping_sub(1)))
+            .is_some_and(|l| is_heading(l));
+        let own = i
+            .text
+            .strip_prefix("(under \"")
+            .map_or(i.text.as_str(), |rest| {
+                rest.split_once("\") ").map_or(rest, |(_, t)| t)
+            });
+        on_heading && own.starts_with("TODO: ")
+    });
+    for i in &mut out {
+        // Blackboard items are already written as tasks for an agent.
+        i.weight = 3.5;
+        i.repo = repo.clone();
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1035,5 +1096,29 @@ Some notes text here that is long enough to be a note snippet.
         let items = parse(body, "org", "o.org", Local::now(), 21);
         assert_eq!(items.len(), 1);
         assert!(items[0].text.contains("TODO: old task"));
+    }
+
+    #[test]
+    fn blackboard_takes_only_todo() {
+        let body = "#+TODO: TODO(t) INPROGRESS(i!) SOMEDAY(s!) | DONE(d!)
+* TODO Try a reverse proxy in front of the API
+:PROPERTIES:
+:ID: x
+:END:
+- [ ] a checkbox inside the entry body here
+* INPROGRESS being worked by another agent
+* SOMEDAY leave this alone please
+* DONE finished work item here
+* A plain heading with a long enough body
+Body text that would be a note in a normal org file, long enough.
+";
+        let items = blackboard_items(body, "todo.org", Local::now(), Some("/r".into()));
+        assert_eq!(items.len(), 1);
+        assert_eq!(
+            items[0].text,
+            "TODO: Try a reverse proxy in front of the API"
+        );
+        assert_eq!(items[0].weight, 3.5);
+        assert_eq!(items[0].repo.as_deref(), Some(Path::new("/r")));
     }
 }

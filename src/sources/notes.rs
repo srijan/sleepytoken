@@ -103,7 +103,10 @@ pub fn markdown(cfg: &Config, repos: &[PathBuf]) -> (Vec<Item>, usize) {
             .flatten()
         {
             let p = entry.path();
-            if p.extension().is_some_and(|e| e == "md") && util::modified_within(p, max_age) {
+            if p.extension().is_some_and(|e| e == "md")
+                && !cfg.excluded(p)
+                && util::modified_within(p, max_age)
+            {
                 files.push((p.to_path_buf(), None));
             }
         }
@@ -131,8 +134,78 @@ pub fn markdown(cfg: &Config, repos: &[PathBuf]) -> (Vec<Item>, usize) {
             when,
             repo.clone(),
         ));
+        if repo.is_none() && util::age_days(when) <= f64::from(cfg.days()) {
+            let name = path.file_stem().map(|s| s.to_string_lossy().into_owned());
+            items.extend(markdown_note(
+                &body,
+                name.as_deref().unwrap_or(""),
+                &util::tilde(path),
+                when,
+            ));
+        }
     }
     (items, files.len())
+}
+
+/// A recently edited note as one snippet: its title and first lines of prose.
+pub fn markdown_note(
+    body: &str,
+    name: &str,
+    location: &str,
+    when: DateTime<Local>,
+) -> Option<Item> {
+    let mut lines = body.lines().peekable();
+    if lines.peek().is_some_and(|l| l.trim() == "---") {
+        lines.next();
+        for l in lines.by_ref() {
+            if l.trim() == "---" {
+                break;
+            }
+        }
+    }
+    let mut title = None;
+    let mut text = String::new();
+    let mut fence = false;
+    for raw in lines {
+        let line = raw.trim();
+        if line.starts_with("```") || line.starts_with("~~~") {
+            fence = !fence;
+            continue;
+        }
+        if fence || line.is_empty() || line.starts_with("<!--") {
+            continue;
+        }
+        // Lines that are ideas on their own are not repeated in the note.
+        if ["- [", "* ["].iter().any(|p| line.starts_with(p))
+            || crate::ideas::starts_like_idea(line)
+        {
+            continue;
+        }
+        if let Some(h) = line.strip_prefix("# ") {
+            title.get_or_insert_with(|| h.trim().to_string());
+            continue;
+        }
+        if text.len() >= 500 {
+            break;
+        }
+        if !text.is_empty() {
+            text.push(' ');
+        }
+        text.push_str(line.trim_start_matches('#').trim());
+    }
+    if text.len() < 60 {
+        return None;
+    }
+    let snippet = util::cut(&format!("{} {text}", title.as_deref().unwrap_or(name)), 500);
+    Some(Item {
+        source: "markdown".into(),
+        location: format!("{location}:1"),
+        weight: 0.75 + 0.5 * crate::ideas::marker_weight(&snippet),
+        text: snippet,
+        when,
+        repo: None,
+        ended_with: None,
+    })
 }
 
 pub fn bear() -> Option<(Vec<Item>, usize)> {

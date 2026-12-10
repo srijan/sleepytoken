@@ -30,6 +30,8 @@ pub struct Sources {
     pub skip: Vec<String>,
     pub markdown: Vec<String>,
     pub org: Vec<String>,
+    /// Path substrings to leave out of markdown and org notes (default: templates).
+    pub exclude: Option<Vec<String>>,
     pub repos: Vec<String>,
 }
 
@@ -66,6 +68,15 @@ impl Config {
 
     pub fn days(&self) -> u32 {
         self.days.unwrap_or(21)
+    }
+
+    /// Whether a note file is left out by `sources.exclude`.
+    pub fn excluded(&self, path: &Path) -> bool {
+        let p = path.to_string_lossy();
+        match &self.sources.exclude {
+            Some(list) => list.iter().any(|x| !x.is_empty() && p.contains(x.as_str())),
+            None => p.contains("/templates/"),
+        }
     }
 
     pub fn source_on(&self, name: &str) -> bool {

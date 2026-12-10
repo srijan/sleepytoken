@@ -133,8 +133,9 @@ its notes, and the agent comes back when its window resets, if that is before yo
 | Source | What it reads |
 | --- | --- |
 | Agent sessions | what you asked Claude Code, Codex, Gemini CLI, Antigravity CLI, Copilot, Cursor, OpenCode, Qwen and Goose in the last 21 days, and how each session ended |
-| Markdown notes | unchecked `- [ ]` boxes, `Idea:` / `TODO:` / `Next:` lines and lists under headings like *Ideas* or *Next steps*, in Obsidian, Logseq, `~/notes`, Claude's memory files, and `TODO.md` / `IDEAS.md` / `ROADMAP.md` in your repositories |
+| Markdown notes | unchecked `- [ ]` boxes, `Idea:` / `TODO:` / `Next:` lines and lists under headings like *Ideas* or *Next steps*, plus recently edited notes as whole snippets, in Obsidian, Logseq, `~/notes`, Claude's memory files, and `TODO.md` / `IDEAS.md` / `ROADMAP.md` in your repositories |
 | Org notes | every `.org` file in your org folders (up to 8 levels deep, files up to 4 MiB): open entries using each file's own `#+TODO:` keywords (so custom states like NEXT, WAIT or SOMEDAY work as is), open checkboxes and `Idea:` lines, and plain headings edited recently, as note snippets. REF, REFERENCE, NOTE and NOTES entries count as notes, not tasks. Skipped: done entries and their children, `COMMENT` and `:ARCHIVE:` subtrees, files tagged `#+FILETAGS: :ARCHIVE:`, `archive.org` and `*_archive.org` files and `archive/` folders found in org folders (a file you list by name in `sources.org` is always read) |
+| Blackboard | open `TODO` entries in `.blackboard/todo.org` of your repositories and note folders; each one carries its repository, so the agent works there |
 | Bear and Apple Notes | the same lines, from notes changed in the last four months |
 | Your repositories | `TODO:` and `FIXME:` comments in repositories you committed to recently, and aider's chat history |
 | GitHub | open issues assigned to you or opened by you (`gh`) |
@@ -194,6 +195,7 @@ picker = "claude"     # which agent picks the work
 [sources]
 skip = ["apple-notes"]          # or only = ["markdown", "claude"]
 markdown = ["~/vault"]          # note folders (replaces the defaults)
+exclude = ["/templates/"]       # path substrings to leave out of notes (default: /templates/)
 org = ["~/org"]                 # org folders or files (default: the markdown folders;
                                 # without those, ~/org, ~/Org, ~/Documents/org, ~/notes, ~/Notes)
 repos = ["~/code"]              # where your repositories are
